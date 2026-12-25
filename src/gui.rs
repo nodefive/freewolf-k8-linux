@@ -2,6 +2,7 @@
 //! Replicating the exact pixel positioning, layout, alignment, and styling of the Python Tkinter app.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -40,6 +41,7 @@ struct AppState {
     current_macro_id: Option<u32>,
     is_recording: bool,
     record_last_instant: Option<Instant>,
+    record_held_keys: HashSet<u32>,
     music_engine: MusicVisualizerEngine,
     current_help_topic: usize,
     is_music_active: bool,
@@ -812,6 +814,7 @@ fn build_ui(app: &adw::Application) {
         current_macro_id: initial_macro_id,
         is_recording: false,
         record_last_instant: None,
+        record_held_keys: HashSet::new(),
         music_engine: MusicVisualizerEngine::new(),
         current_help_topic: 0,
         is_music_active: false,
@@ -2265,11 +2268,43 @@ fn build_ui(app: &adw::Application) {
     let btn_rec_ref = btn_macro_record.clone();
     let lbl_hint_rec = lbl_record_hint.clone();
     let cur_lang_rec = cur_lang.clone();
+    let win_rec = window.clone();
+    let act_lb_rec = action_listbox.clone();
+    // Everything except the Stop button, the action table and the hint label.
+    let locked_while_recording: Vec<gtk4::Widget> = vec![
+        navbar.clone().upcast(),
+        stack_left.clone().upcast(),
+        macro_top_card.clone().upcast(),
+        btns_sub.clone().upcast(),
+        btn_macro_play.clone().upcast(),
+        btn_macro_save.clone().upcast(),
+    ];
     btn_macro_record.connect_clicked(move |_| {
         let mut st = state_rec.borrow_mut();
+        if !st.is_recording && st.current_macro_id.is_none() {
+            lbl_hint_rec.set_text("Create or select a macro first.");
+            return;
+        }
         st.is_recording = !st.is_recording;
-        if st.is_recording {
+        let recording = st.is_recording;
+        drop(st);
+
+        // Keep keyboard focus away from every widget so that recorded keys
+        // cannot operate the window. Stop only reacts to the mouse.
+        for w in &locked_while_recording {
+            w.set_sensitive(!recording);
+        }
+        act_lb_rec.set_can_target(!recording);
+        act_lb_rec.set_can_focus(!recording);
+        btn_rec_ref.set_focusable(!recording);
+        if recording {
+            gtk4::prelude::GtkWindowExt::set_focus(&win_rec, None::<&gtk4::Widget>);
+        }
+
+        let mut st = state_rec.borrow_mut();
+        if recording {
             st.record_last_instant = None;
+            st.record_held_keys.clear();
             btn_rec_ref.set_label(t(&cur_lang_rec, "btn_stop"));
             btn_rec_ref.remove_css_class("secondary-btn");
             btn_rec_ref.add_css_class("destructive-btn");
@@ -2289,6 +2324,7 @@ fn build_ui(app: &adw::Application) {
 
     let state_play = state.clone();
     let btn_play_ref = btn_macro_play.clone();
+    let btn_rec_play = btn_macro_record.clone();
     let lbl_hint_play = lbl_record_hint.clone();
     btn_macro_play.connect_clicked(move |_| {
         let st = state_play.borrow();
@@ -2310,10 +2346,13 @@ fn build_ui(app: &adw::Application) {
             }
 
             let btn_done = btn_play_ref.clone();
+            let btn_rec_done = btn_rec_play.clone();
             let hint_done = lbl_hint_play.clone();
             let macro_name = m.name.clone();
 
             btn_play_ref.set_sensitive(false);
+            // Injected keys must not end up in a new recording.
+            btn_rec_play.set_sensitive(false);
             lbl_hint_play.set_text(&format!("Playing '{}'...", macro_name));
 
             glib::spawn_future_local(async move {
@@ -2323,6 +2362,7 @@ fn build_ui(app: &adw::Application) {
                     }
                 }).await;
                 btn_done.set_sensitive(true);
+                btn_rec_done.set_sensitive(true);
                 hint_done.set_text(&format!("Completed playback of '{}'.", macro_name));
             });
         }
@@ -2362,7 +2402,9 @@ fn build_ui(app: &adw::Application) {
     });
 
     // Window Key Controller for Recording Actions
+    // Capture phase: keys are recorded before any widget or shortcut sees them.
     let key_ctrl = EventControllerKey::new();
+    key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let state_kpress = state.clone();
     let act_lb_kpress = action_listbox.clone();
     let cur_lang_kpress = cur_lang.clone();
@@ -2373,8 +2415,9 @@ fn build_ui(app: &adw::Application) {
         }
         let cur_id = match st.current_macro_id {
             Some(id) => id,
-            None => return glib::Propagation::Proceed,
+            None => return glib::Propagation::Stop,
         };
+        st.record_held_keys.insert(code);
         let mode = st.macro_mgr.get_macro(cur_id).map(|m| m.delay_type).unwrap_or(DELAY_DEFAULT);
         let def_d = st.macro_mgr.get_macro(cur_id).map(|m| m.default_delay).unwrap_or(10);
         let now = Instant::now();
@@ -2411,7 +2454,9 @@ fn build_ui(app: &adw::Application) {
     let cur_lang_krel = cur_lang.clone();
     key_ctrl.connect_key_released(move |_ctrl, key, code, _modifiers| {
         let mut st = state_krel.borrow_mut();
-        if !st.is_recording {
+        // Skip releases of keys pressed before recording started, such as the
+        // Space or Enter that activated the Record button.
+        if !st.is_recording || !st.record_held_keys.remove(&code) {
             return;
         }
         let cur_id = match st.current_macro_id {

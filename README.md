@@ -180,7 +180,7 @@ Launch the GUI by running the binary without arguments, or using `--gui` / `k8gu
 - **Macro Tab**:
   - Create, duplicate, rename, delete, import, and export macro files.
   - Configure **Repeat Time** (1–9999 cycles) and **Delay Mode** (Record Delay, No Delay, or Fixed Default Delay in ms).
-  - Record keystrokes directly into the table, reorder actions, edit delays, and test playback.
+  - Record keystrokes directly into the table, reorder actions, edit delays, and test playback. While recording, the rest of the window is locked and every key goes to the macro; click **Stop** with the mouse to finish.
 - **Help Tab**:
   - Complete 9-topic hardware manual including technical specifications, shortcut mappings, wireless connection pairing, battery care, switch replacement, and troubleshooting.
 
