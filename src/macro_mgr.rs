@@ -3,8 +3,10 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 pub const DELAY_RECORD: u8 = 0;
@@ -210,6 +212,81 @@ impl MacroManager {
 }
 
 // -----------------------------------------------------------------------------
+// Physical key state (evdev)
+// -----------------------------------------------------------------------------
+
+/// Ctrl, Shift, Alt and Super, left and right.
+const MODIFIER_KEYS: [u16; 8] = [29, 42, 54, 56, 97, 100, 125, 126];
+const KEY_STATE_BYTES: usize = 96; // KEY_MAX (0x2ff) / 8 + 1
+const EVIOCGKEY_96: libc::c_ulong = 0x80604518;
+/// Lets the desktop process the physical release before the first macro key.
+const RELEASE_SETTLE: Duration = Duration::from_millis(10);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeldKeys {
+    Released,
+    TimedOut,
+    /// No keyboard event node is readable, so the state is unknown.
+    Unavailable,
+}
+
+fn any_key_down(state: &[u8; KEY_STATE_BYTES], keys: &[u16]) -> bool {
+    keys.iter().any(|&k| {
+        state.get(k as usize / 8).is_some_and(|byte| byte & (1 << (k % 8)) != 0)
+    })
+}
+
+/// Wait until no modifier and no key used by the macro is physically held.
+/// Held modifiers would combine with the macro's keys, and the desktop ignores
+/// presses of a key that is already down on another keyboard.
+pub fn wait_for_release(m: &Macro, timeout: Duration) -> HeldKeys {
+    let mut keys = MODIFIER_KEYS.to_vec();
+    keys.extend(m.actions.iter().map(action_keycode).filter(|&k| k != 0));
+
+    let devices: Vec<fs::File> = fs::read_dir("/dev/input")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("event"))
+        .filter_map(|e| {
+            fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(e.path()).ok()
+        })
+        .collect();
+    if devices.is_empty() {
+        return HeldKeys::Unavailable;
+    }
+
+    let start = Instant::now();
+    let mut waited = false;
+    loop {
+        let held = devices.iter().any(|dev| {
+            let mut state = [0u8; KEY_STATE_BYTES];
+            let ret = unsafe { libc::ioctl(dev.as_raw_fd(), EVIOCGKEY_96, state.as_mut_ptr()) };
+            ret >= 0 && any_key_down(&state, &keys)
+        });
+        if !held {
+            if waited {
+                thread::sleep(RELEASE_SETTLE);
+            }
+            return HeldKeys::Released;
+        }
+        if start.elapsed() >= timeout {
+            return HeldKeys::TimedOut;
+        }
+        waited = true;
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn action_keycode(action: &MacroAction) -> u16 {
+    if action.keycode != 0 {
+        action.keycode
+    } else {
+        desc_to_evkey(&action.desc)
+    }
+}
+
+// -----------------------------------------------------------------------------
 // Linux /dev/uinput Virtual Keyboard Player
 // -----------------------------------------------------------------------------
 
@@ -330,11 +407,7 @@ impl UinputPlayer {
         let mut burst = 0;
         for _ in 0..m.repeat_time.max(1) {
             for action in &m.actions {
-                let code = if action.keycode != 0 {
-                    action.keycode
-                } else {
-                    desc_to_evkey(&action.desc)
-                };
+                let code = action_keycode(action);
                 if code == 0 {
                     continue;
                 }
@@ -425,6 +498,18 @@ impl Drop for UinputPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_any_key_down() {
+        let mut state = [0u8; KEY_STATE_BYTES];
+        assert!(!any_key_down(&state, &MODIFIER_KEYS));
+        state[37 / 8] |= 1 << (37 % 8); // K
+        assert!(!any_key_down(&state, &MODIFIER_KEYS));
+        assert!(any_key_down(&state, &[37]));
+        state[56 / 8] |= 1 << (56 % 8); // Left Alt
+        assert!(any_key_down(&state, &MODIFIER_KEYS));
+        assert!(!any_key_down(&state, &[u16::MAX]));
+    }
 
     #[test]
     fn test_empty_macro_list_deserialization() {

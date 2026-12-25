@@ -238,7 +238,9 @@ In **Settings > Keyboard > View and Customize Shortcuts > Custom Shortcuts**, ad
 freewolf-k8 macro play 1 -d 0
 ```
 
-Set the macro to **No Delay** in the Macro tab to send its keys without pauses. Prefer a single key as the shortcut: if it includes Super, Ctrl, Alt or Shift, the modifier is still held down when playback starts and combines with the macro's keys. If you need a modifier, use a short countdown such as `-d 0.3` and release it in time.
+Set the macro to **No Delay** in the Macro tab to send its keys without pauses. Shortcuts with modifiers (for example Ctrl+Alt+K) work: playback starts once the modifiers and any key used by the macro have been released, and is cancelled if they are held for more than 5 seconds.
+
+This needs read access to the K8's `/dev/input/event*` node, granted by the udev rule to the logged-in user. After upgrading from a version without it, run `freewolf-k8 setup-udev` again. Keys held on other keyboards, such as a laptop's built-in one, are only detected if your user can read their event nodes.
 
 ---
 

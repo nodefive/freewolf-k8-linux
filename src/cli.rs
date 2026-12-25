@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 use crate::driver::{FreeWolfK8Driver, DeviceState};
-use crate::macro_mgr::{MacroManager, UinputPlayer};
+use crate::macro_mgr::{HeldKeys, MacroManager, UinputPlayer, wait_for_release};
 use crate::manual::get_topics;
 use crate::music::MusicVisualizerEngine;
 use crate::protocol::{LIGHT_MODES, find_mode};
@@ -208,6 +208,7 @@ pub fn run_cli(args: &[String]) {
 }
 
 const DEFAULT_COUNTDOWN: Duration = Duration::from_secs(2);
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Parse the options following `macro play <id>`.
 fn parse_countdown(opts: &[String]) -> Result<Duration, String> {
@@ -288,6 +289,16 @@ fn handle_macro_command(args: &[String]) {
                         countdown.as_secs_f64()
                     );
                     thread::sleep(countdown);
+                }
+                match wait_for_release(m, RELEASE_TIMEOUT) {
+                    HeldKeys::Released => {}
+                    HeldKeys::TimedOut => {
+                        eprintln!("Macro not played: modifier or macro keys are still held down.");
+                        std::process::exit(1);
+                    }
+                    HeldKeys::Unavailable => {
+                        eprintln!("Warning: cannot read the keyboard state; held keys may mix with the macro. Run 'freewolf-k8 setup-udev'.");
+                    }
                 }
                 println!("Executing macro...");
                 player.play(m);

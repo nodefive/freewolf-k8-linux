@@ -7,3 +7,6 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="7fff", MODE="0666
 # Virtual input device access for macro keystroke playback
 KERNEL=="uinput", MODE="0666", TAG+="uaccess"
 
+# Key state of the K8 for the logged-in user, so macros can wait for held shortcut keys.
+# The uaccess builtin is run here because 73-seat-late.rules has already been processed.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="1a2c", ATTRS{id/product}=="7c80|7fff", TAG+="uaccess", RUN{builtin}+="uaccess"

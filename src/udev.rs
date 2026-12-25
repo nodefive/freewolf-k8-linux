@@ -7,14 +7,7 @@ use std::process::{Command, Stdio};
 
 pub const UDEV_RULE_PATH: &str = "/etc/udev/rules.d/99-freewolf-k8.rules";
 
-pub const UDEV_RULE_CONTENT: &str = r#"# FREE WOLF K8 Mechanical Keyboard (Wired USB: 0x1a2c:0x7c80, Wireless 2.4G: 0x1a2c:0x7fff)
-# Grants user access to the hidraw configuration interface (Interface 1)
-KERNEL=="hidraw*", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="7c80", MODE="0666", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="7fff", MODE="0666", TAG+="uaccess"
-
-# Virtual input device access for macro keystroke playback
-KERNEL=="uinput", MODE="0666", TAG+="uaccess"
-"#;
+pub const UDEV_RULE_CONTENT: &str = include_str!("../99-freewolf-k8.rules");
 
 pub fn get_setup_script() -> String {
     format!(
@@ -44,10 +37,24 @@ pub fn get_setup_script() -> String {
     )
 }
 
+/// True if every rule shipped with this version is present in `installed`.
+fn rules_up_to_date(installed: &str) -> bool {
+    UDEV_RULE_CONTENT
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .all(|rule| installed.lines().any(|l| l.trim() == rule))
+}
+
 pub fn check_access() -> (bool, String) {
     // 1. Check if udev rule is installed
     if !Path::new(UDEV_RULE_PATH).exists() {
         return (false, format!("udev rule {} is not installed", UDEV_RULE_PATH));
+    }
+    if let Ok(installed) = fs::read_to_string(UDEV_RULE_PATH) {
+        if !rules_up_to_date(&installed) {
+            return (false, format!("udev rule {} is outdated", UDEV_RULE_PATH));
+        }
     }
 
     // 2. Check connected keyboard hidraw nodes
@@ -151,5 +158,18 @@ pub fn run_setup_cli() -> bool {
             eprintln!("\nFailed to read password: {}", e);
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_rules_up_to_date() {
+        assert!(rules_up_to_date(UDEV_RULE_CONTENT));
+        assert!(rules_up_to_date(UDEV_RULE_CONTENT.trim()));
+        let old: String = UDEV_RULE_CONTENT.lines().filter(|l| !l.contains("event*")).collect::<Vec<_>>().join("\n");
+        assert!(!rules_up_to_date(&old));
     }
 }
