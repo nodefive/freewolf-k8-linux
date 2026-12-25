@@ -217,6 +217,9 @@ Control your keyboard directly from terminal scripts, hotkeys, or cron jobs:
 # Execute/play macro #1 via Linux /dev/uinput
 ./freewolf-k8 macro play 1
 
+# Play macro #1 immediately, without the default 2 second countdown
+./freewolf-k8 macro play 1 -d 0
+
 # Read the built-in manual topics
 ./freewolf-k8 help
 ./freewolf-k8 help specs
@@ -226,6 +229,16 @@ Control your keyboard directly from terminal scripts, hotkeys, or cron jobs:
 # Configure udev permissions
 ./freewolf-k8 setup-udev
 ```
+
+### Playing Macros from GNOME Shortcuts
+
+In **Settings > Keyboard > View and Customize Shortcuts > Custom Shortcuts**, add a shortcut with this command:
+
+```bash
+freewolf-k8 macro play 1 -d 0
+```
+
+Set the macro to **No Delay** in the Macro tab to send its keys without pauses. Prefer a single key as the shortcut: if it includes Super, Ctrl, Alt or Shift, the modifier is still held down when playback starts and combines with the macro's keys. If you need a modifier, use a short countdown such as `-d 0.3` and release it in time.
 
 ---
 

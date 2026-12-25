@@ -11,6 +11,16 @@ pub const DELAY_RECORD: u8 = 0;
 pub const DELAY_NONE: u8 = 1;
 pub const DELAY_DEFAULT: u8 = 2;
 
+/// Time for the desktop to open the virtual keyboard before the first event.
+const DEVICE_SETTLE: Duration = Duration::from_millis(50);
+/// Time for readers to consume the last events: once the device is destroyed,
+/// evdev returns ENODEV and anything still queued is lost.
+const DEVICE_DRAIN: Duration = Duration::from_millis(50);
+/// The evdev client buffer holds 64 events and each action emits two, so
+/// undelayed actions are sent in short bursts to avoid SYN_DROPPED.
+const BURST_ACTIONS: u32 = 8;
+const BURST_PAUSE: Duration = Duration::from_millis(1);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MacroAction {
     pub desc: String,
@@ -300,7 +310,7 @@ impl UinputPlayer {
         }
 
         // Allow kernel device node registration
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(DEVICE_SETTLE);
         Ok(Self { fd })
     }
 
@@ -317,6 +327,7 @@ impl UinputPlayer {
     }
 
     pub fn play(&self, m: &Macro) {
+        let mut burst = 0;
         for _ in 0..m.repeat_time.max(1) {
             for action in &m.actions {
                 let code = if action.keycode != 0 {
@@ -340,6 +351,13 @@ impl UinputPlayer {
 
                 if delay > 0 {
                     thread::sleep(Duration::from_millis(delay as u64));
+                    burst = 0;
+                } else {
+                    burst += 1;
+                    if burst >= BURST_ACTIONS {
+                        thread::sleep(BURST_PAUSE);
+                        burst = 0;
+                    }
                 }
             }
         }
@@ -396,6 +414,7 @@ pub fn desc_to_evkey(desc: &str) -> u16 {
 
 impl Drop for UinputPlayer {
     fn drop(&mut self) {
+        thread::sleep(DEVICE_DRAIN);
         unsafe {
             libc::ioctl(self.fd, UI_DEV_DESTROY);
             libc::close(self.fd);

@@ -207,6 +207,28 @@ pub fn run_cli(args: &[String]) {
     }
 }
 
+const DEFAULT_COUNTDOWN: Duration = Duration::from_secs(2);
+
+/// Parse the options following `macro play <id>`.
+fn parse_countdown(opts: &[String]) -> Result<Duration, String> {
+    let mut countdown = DEFAULT_COUNTDOWN;
+    let mut it = opts.iter();
+    while let Some(opt) = it.next() {
+        match opt.as_str() {
+            "-d" | "--delay" => {
+                let val = it.next().ok_or_else(|| format!("Missing value for {}", opt))?;
+                countdown = val
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(|secs| Duration::try_from_secs_f64(secs).ok())
+                    .ok_or_else(|| format!("Invalid countdown '{}': expected seconds, e.g. 0 or 0.5", val))?;
+            }
+            _ => return Err(format!("Unknown option '{}'", opt)),
+        }
+    }
+    Ok(countdown)
+}
+
 fn handle_macro_command(args: &[String]) {
     let mgr = MacroManager::load();
     if args.is_empty() || args[0] == "list" {
@@ -242,6 +264,14 @@ fn handle_macro_command(args: &[String]) {
                 return;
             }
             let id: u32 = args[1].parse().unwrap_or(0);
+            let countdown = match parse_countdown(&args[2..]) {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("{}", e);
+                    eprintln!("Usage: freewolf-k8 macro play <id> [-d <countdown_secs>]");
+                    std::process::exit(2);
+                }
+            };
             if let Some(m) = mgr.macros.iter().find(|m| m.id == id) {
                 let player = match UinputPlayer::new() {
                     Ok(p) => p,
@@ -251,8 +281,14 @@ fn handle_macro_command(args: &[String]) {
                     }
                 };
 
-                println!("Switch to your target window! Playing macro '{}' in 2 seconds...", m.name);
-                thread::sleep(Duration::from_secs(2));
+                if !countdown.is_zero() {
+                    println!(
+                        "Switch to your target window! Playing macro '{}' in {} seconds...",
+                        m.name,
+                        countdown.as_secs_f64()
+                    );
+                    thread::sleep(countdown);
+                }
                 println!("Executing macro...");
                 player.play(m);
                 println!("Macro completed successfully.");
@@ -312,6 +348,8 @@ pub fn print_full_help() {
     println!("                               -d, --delay <ms>        Update interval in ms (def: 66)");
     println!("  macro <action> [options]   Manage and play back macros via Linux /dev/uinput");
     println!("                             Actions: list, show <id>, play <id>, delete <id>");
+    println!("                             Options for play:");
+    println!("                               -d, --delay <secs>      Countdown before playback (def: 2)");
     println!("  help [topic]               Display user manual & technical documentation");
     println!("  udev                       Print udev rules for unprivileged /dev/hidraw");
     println!("  --gui, -g                  Explicitly launch the graphical interface");
@@ -329,6 +367,21 @@ pub fn print_full_help() {
     println!("================================================================================");
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
+    fn parse(opts: &[&str]) -> Result<Duration, String> {
+        parse_countdown(&opts.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
 
-
+    #[test]
+    fn test_parse_countdown() {
+        assert_eq!(parse(&[]), Ok(DEFAULT_COUNTDOWN));
+        assert_eq!(parse(&["-d", "0"]), Ok(Duration::ZERO));
+        assert_eq!(parse(&["--delay", "0.5"]), Ok(Duration::from_millis(500)));
+        for bad in [&["-d"][..], &["-d", "abc"], &["-d", "-1"], &["-d", "inf"], &["-x"]] {
+            assert!(parse(bad).is_err(), "{:?}", bad);
+        }
+    }
+}
